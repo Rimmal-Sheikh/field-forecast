@@ -10,6 +10,11 @@ import {
 } from '../js/noaa.js';
 import { buildDayRows, changeText } from '../js/ui-forecast.js';
 import { checkAnswer } from '../js/ui-check.js';
+import { ADVICE, COPY, CORRECTION_ADVICE, CROPS, jobsFor } from '../js/config.js';
+import { advance, clockAt, statusTrack } from '../js/replay.js';
+import { shouldDismiss, springStep } from '../js/sheet.js';
+import { scrollProgress, tractorX, wander } from '../js/drive.js';
+import { rowPath } from '../js/art.js';
 import { isValidProfile } from '../js/ui-profile.js';
 import { STATES, fmtTime, zoneAbbr } from '../js/states.js';
 
@@ -273,16 +278,16 @@ const say = (tier, at) => {
   return changeText({ timeline, now: T(at), tz: 'America/Chicago' });
 };
 test('changeText before, during and after the storm', () => {
-  assert.equal(say('B', '2024-05-10T12:00:00Z'), 'Next change: Park from 10 am Fri, about 39 h');
-  assert.equal(say('B', '2024-05-11T00:00:00Z'), 'Next change: Caution from 7 pm Sat, about 6 h. Clear from about 1 am Sun.');
-  assert.equal(say('B', '2024-05-12T03:00:00Z'), 'Next change: Go from 1 am Sun');
-  assert.equal(say('B', '2024-05-12T21:00:00Z'), 'Runs to the end of the data (7 pm Sun). It may last longer.');
+  assert.equal(say('B', '2024-05-10T12:00:00Z'), 'Park from 10 am Fri, about 39 h');
+  assert.equal(say('B', '2024-05-11T00:00:00Z'), 'Caution from 7 pm Sat, about 6 h. Clear around 1 am Sun.');
+  assert.equal(say('B', '2024-05-12T03:00:00Z'), 'Go from 1 am Sun');
+  assert.equal(say('B', '2024-05-12T21:00:00Z'), 'Lasts through 7 pm Sun, maybe longer.');
   assert.equal(say('C', '2024-05-12T06:00:00Z'), 'No Caution or Park through 7 pm Sun.');
 });
 test('changeText says when a window starts as Caution and turns to Park', () => {
   const timeline = buildTimeline([1, 6, 8].map((kp, i) => ({ start: `2024-05-10T0${i * 3}:00:00Z`, kp })), 'B', false);
   assert.equal(changeText({ timeline, now: T('2024-05-10T00:00:00Z'), tz: 'UTC' }),
-    'Next change: Caution from 3 am Fri, then Park. About 6 h in all');
+    'Caution from 3 am Fri, then Park, about 6 h in all');
 });
 test('"Is it me or the sun?" blames the sun only when the task is at Caution or worse', () => {
   assert.equal(checkAnswer(9, 'B', false), 'sun');
@@ -293,7 +298,7 @@ test('"Is it me or the sun?" blames the sun only when the task is at Caution or 
 test('changeText does not promise an early all-clear when live Kp beats the forecast', () => {
   const timeline = buildTimeline([7, 2].map((kp, i) => ({ start: `2024-05-10T0${i * 3}:00:00Z`, kp })), 'B', false);
   assert.equal(changeText({ timeline, now: T('2024-05-10T00:00:00Z'), tz: 'UTC', stormNow: true }),
-    'Next change: Go from 3 am Fri. This storm is stronger than forecast, so it may last longer.');
+    'Go from 3 am Fri, if the storm eases as forecast. It’s running stronger.');
 });
 
 /* ---------- robustness ---------- */
@@ -313,4 +318,103 @@ test('a saved profile with an unknown time zone or task is rejected', () => {
   assert.equal(isValidProfile({ ...p, tz: 'America/Denver' }), true);
   assert.equal(isValidProfile({ ...p, tz: 'Mars/Base' }), false);
   assert.equal(isValidProfile({ ...p, task: 'nope' }), false);
+});
+
+/* ---------- rows as pictures ---------- */
+const nums = d => d.match(/-?\d+(\.\d+)?/g).map(Number);
+test('rows are straight for Go, bend for Caution and tangle for Park', () => {
+  const spread = st => { const n = nums(rowPath(st, 0, 40, 20)); const ys = n.filter((_, i) => i % 2); return Math.max(...ys) - Math.min(...ys); };
+  assert.equal(spread('go'), 0);
+  assert.ok(spread('caution') > 0);
+  assert.ok(spread('park') > spread('caution'));
+});
+test('every row leaves a cell where it entered, so neighbours join up', () => {
+  for (const st of ['go', 'caution', 'park']) for (const i of [0, 1, 2]) {
+    const n = nums(rowPath(st, 0, 40, 20, i));
+    assert.deepEqual([n[0], n[1], n.at(-2), n.at(-1)], [0, 20, 40, 20], st);
+  }
+});
+
+/* ---------- jobs follow the crop ---------- */
+const ids = crop => jobsFor(crop).map(t => t.id);
+test('each crop only offers jobs that suit it', () => {
+  assert.ok(ids('Peanuts').includes('peanut-digging'));
+  for (const c of CROPS.filter(c => !['Peanuts', 'Other'].includes(c))) assert.ok(!ids(c).some(id => id.startsWith('peanut')), c);
+  assert.deepEqual(ids('Wheat'), ['harvest', 'broadcast-spray', 'spreading', 'tillage', 'drilling']);
+  assert.ok(ids('Corn').includes('row-planting') && !ids('Corn').includes('drilling'));
+  assert.ok(!ids('Peanuts').includes('row-planting'));
+});
+test('Other offers every job, and both replay profiles use a job their crop offers', () => {
+  assert.equal(ids('Other').length, 11);
+  for (const id of ['may-2024', 'nov-2025']) {
+    const p = load(id).defaultProfile;
+    assert.ok(ids(p.crop).includes(p.task), id);
+  }
+});
+test('an already saved job is kept in the list even if the crop would not offer it', () => {
+  assert.ok(jobsFor('Wheat', 'cultivating').some(t => t.id === 'cultivating'));
+});
+
+/* ---------- sheet physics ---------- */
+test('a flick dismisses the sheet from a short drag, and a flick back up keeps it', () => {
+  assert.equal(shouldDismiss(60, 900, 600), true);
+  assert.equal(shouldDismiss(60, 0, 600), false);
+  assert.equal(shouldDismiss(400, -900, 600), false);
+});
+test('the spring settles on its target without overshooting', () => {
+  let s = { y: 500, v: 0 }, min = 500;
+  for (let i = 0; i < 90; i++) { s = springStep(s, 0, 1 / 60); min = Math.min(min, s.y); }
+  assert.ok(Math.abs(s.y) < 0.5 && min > -1);
+});
+
+/* ---------- replay playback ---------- */
+test('playback glides between blocks and stops exactly at the end', () => {
+  assert.equal(advance(2, 100, 10, 400), 2.25);
+  assert.equal(advance(9.9, 100, 10, 400), 10);
+  assert.equal(advance(0, 60_000, 10, 400), 0.25); // a stalled tab must not skip the storm
+});
+test('the replay clock moves hour by hour and ends when the data ends', () => {
+  const t = pos => new Date(clockAt(may, pos)).toISOString();
+  const start = Date.parse(may[0].start);
+  assert.equal(clockAt(may, 0), start);
+  assert.equal(clockAt(may, 1.5) - start, 4 * 3600e3);
+  assert.equal(t(may.length), new Date(Date.parse(may.at(-1).start) + 3 * 3600e3).toISOString());
+});
+test('the slider track is one hard-edged band per run of status', () => {
+  const g = statusTrack([{ status: 'go' }, { status: 'go' }, { status: 'park' }, { status: 'go' }]);
+  assert.equal(g, 'linear-gradient(90deg, var(--go) 0% 50%, var(--park) 50% 75%, var(--go) 75% 100%)');
+});
+
+/* ---------- wording ---------- */
+test('copy avoids "a, not b" lines and em dashes', () => {
+  const { heuristic, ...copy } = COPY; // the heuristic sentence is fixed by the spec
+  for (const line of [...Object.values(copy), ...Object.values(ADVICE).flatMap(Object.values), ...Object.values(CORRECTION_ADVICE)]) {
+    assert.doesNotMatch(line, /, not |—|\bnot (just|only)\b|rather than/i);
+  }
+  assert.match(COPY.outlook, /^[A-Z].* .*\.$/);
+});
+
+/* ---------- tractor follows the scroll ---------- */
+test('the drive starts once the field is half in view, ends as it leaves, and reverses', () => {
+  const page = { top: 700, height: 270, view: 800, bar: 0 };
+  assert.equal(scrollProgress(0, page), 0);
+  assert.equal(scrollProgress(35, page), 0);
+  assert.equal(scrollProgress(435, page), 0.5);
+  assert.equal(scrollProgress(5000, page), 1);
+  assert.equal(scrollProgress(0, { ...page, top: 300 }), 0); // field already in view at the top of the page
+});
+test('the tractor stays inside the visible part of the field on phone and desktop', () => {
+  for (const [w, h, left, right] of [[390, 270, 405, 795], [1280, 290, 0, 1200]]) {
+    const a = tractorX(0, w, h), b = tractorX(1, w, h);
+    assert.ok(a > left + 56 && b > a + 200 && b < right, `${w}: ${a} to ${b}`);
+  }
+});
+test('on a very wide window the tractor still starts near the left and ends near the right', () => {
+  const at = p => (tractorX(p, 1920, 300) - 600) * (300 / 270) + 960; // to screen pixels
+  assert.ok(at(0) > 0 && at(0) < 1920 * 0.3 && at(1) > 1920 * 0.85 && at(1) < 1920);
+});
+test('it holds its line on Go and wanders more in Park than in Caution', () => {
+  const spread = s => { const ys = Array.from({ length: 200 }, (_, i) => wander(s, i * 5).y); return Math.max(...ys) - Math.min(...ys); };
+  assert.equal(spread('go'), 0);
+  assert.ok(spread('caution') > 0 && spread('park') > spread('caution'));
 });
