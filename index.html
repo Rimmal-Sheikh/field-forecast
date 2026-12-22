@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Field Forecast</title>
-  <meta name="description" content="Go, Caution or Park: a plain GPS outlook for fieldwork, from NOAA's space weather forecast.">
-  <meta name="theme-color" content="#fafaf7">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='%23d97706'/%3E%3C/svg%3E">
+  <meta name="description" content="Know before the sun bends your rows. Go, Caution or Park for GPS fieldwork.">
+  <meta name="theme-color" content="#8fd6f7">
+  <link rel="icon" href="img/logo.svg?v=2" type="image/svg+xml">
+  <link rel="icon" href="img/icon-180.png" type="image/png" sizes="180x180">
+  <link rel="apple-touch-icon" href="img/icon-180.png">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -21,6 +24,12 @@
     </div>
     <div id="sheet-body"></div>
   </dialog>
+
+  <footer class="site-foot">
+    <p>Live forecasts and alerts come from <a href="https://www.swpc.noaa.gov" target="_blank" rel="noopener">NOAA's Space Weather Prediction Center</a>.</p>
+    <p>Storm replays come from <a href="https://kp.gfz.de" target="_blank" rel="noopener">GFZ Potsdam</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+    <p>Field Forecast is independent of both.</p>
+  </footer>
 
   <noscript>Field Forecast needs JavaScript to read NOAA's forecast.</noscript>
   <script type="module" src="js/app.js"></script>
