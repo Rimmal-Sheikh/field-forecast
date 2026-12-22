@@ -1,22 +1,26 @@
 // Boot, screens, and live/replay state.
-import { COLORS, COPY, FEEDS, PLAY_STEP_MS, REFRESH_MS } from './config.js';
+import { COLORS, COPY, FEEDS, PLAY_BLOCK_MS, REFRESH_MS } from './config.js';
 import { applyLive, blockStart, buildTimeline, mergeWindows, tierFor } from './decide.js';
 import { getFeed, normaliseKpRows, parseAlerts, parseLiveKp, parseScales } from './noaa.js';
-import { loadScenario, openReplayPicker } from './replay.js';
+import { advance, loadScenario, openReplayPicker } from './replay.js';
 import { fmtClock, fmtTime, stateByCode } from './states.js';
+import { followScroll, placeTractor } from './drive.js';
+import { createSheet } from './sheet.js';
 import { openAbout, openAlertsDemo } from './ui-about.js';
 import { openCheck } from './ui-check.js';
-import { openCell, renderForecast, updateForecast } from './ui-forecast.js';
+import { moveReplay, openCell, renderForecast, reserveToday, updateForecast } from './ui-forecast.js';
 import { loadProfile, renderProfile, saveProfile } from './ui-profile.js';
 
 for (const [name, value] of Object.entries(COLORS)) document.documentElement.style.setProperty(`--${name}`, value);
 
 const root = document.getElementById('app');
 const sheet = document.getElementById('sheet');
+const { open: showSheet, close: closeSheet } = createSheet(sheet);
+document.addEventListener('touchstart', () => {}, { passive: true }); // iOS only shows :active with a listener
 const state = {
   screen: 'profile',
   profile: loadProfile(),
-  replay: null, // { scenario, profile, index, timer }
+  replay: null, // { scenario, profile, pos, playing }; pos counts blocks and can sit between two
   feeds: null,  // { 'kp-forecast': result|null, … }
 };
 
@@ -27,12 +31,12 @@ function openSheet(title, html) {
   body.id = 'sheet-body';
   body.innerHTML = html;
   document.getElementById('sheet-body').replaceWith(body);
-  if (!sheet.open) sheet.showModal();
+  showSheet();
   sheet.scrollTop = 0;
   return body;
 }
-document.getElementById('sheet-close').addEventListener('click', () => sheet.close());
-sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+document.getElementById('sheet-close').addEventListener('click', closeSheet);
+sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
 
 /* ---------- view model ---------- */
 function baseView(profile, now) {
@@ -50,10 +54,12 @@ function withTimeline(v, blocks) {
   };
 }
 
+const blockAt = ({ scenario, pos }) => Math.min(scenario.blocks.length - 1, Math.floor(pos));
 function replayView() {
-  const { scenario, profile, index, timer } = state.replay;
+  const { scenario, profile, pos, playing } = state.replay;
+  const index = blockAt(state.replay);
   const v = baseView(profile, Date.parse(scenario.blocks[index].start));
-  return { ...withTimeline(v, scenario.blocks), mode: 'replay', scenario, index, playing: Boolean(timer) };
+  return { ...withTimeline(v, scenario.blocks), mode: 'replay', scenario, index, pos, playing };
 }
 
 function liveView() {
@@ -107,22 +113,39 @@ setInterval(refreshIfVisible, REFRESH_MS);
 document.addEventListener('visibilitychange', refreshIfVisible);
 
 /* ---------- screens ---------- */
+// The poster lives at #home, so the browser's Back button works as well as the logo.
+const HOME = '#home';
+history.scrollRestoration = 'manual';
+
 function showForecast() {
+  if (location.hash === HOME) history.pushState(null, '', location.pathname + location.search);
   state.screen = 'forecast';
   renderForecast(root, view(), handlers);
-  if (!state.replay) loadLive();
+  if (state.replay) steadyLayout();
+  else loadLive();
   scrollTo(0, 0);
 }
 
-function showProfile() {
+function showHome() {
+  stopPlaying();
+  state.replay = null;
+  closeSheet();
+  if (location.hash !== HOME) history.replaceState(null, '', HOME);
+  showProfile();
+}
+addEventListener('hashchange', () => { if (location.hash === HOME || !state.profile) showHome(); else leaveReplay(); });
+
+function showProfile({ edit = false } = {}) {
   state.screen = 'profile';
   renderProfile(root, {
     profile: state.profile,
     onSave: p => { state.profile = p; saveProfile(p); showForecast(); },
     onReplay: () => startReplay('may-2024'),
-    onCancel: state.profile ? showForecast : null,
+    onForecast: state.profile ? showForecast : null,
   });
-  scrollTo(0, 0);
+  if (edit) document.getElementById('profile-form').scrollIntoView(); // skip the poster
+  else scrollTo(0, 0);
+  placeTractor();
 }
 
 /* ---------- replay ---------- */
@@ -135,24 +158,50 @@ async function startReplay(id) {
     return;
   }
   stopPlaying();
-  sheet.close();
-  state.replay = { scenario, profile: { ...scenario.defaultProfile }, index: 0, timer: null };
+  closeSheet();
+  state.replay = { scenario, profile: { ...scenario.defaultProfile }, pos: 0, playing: false };
   showForecast();
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) play();
 }
-function stopPlaying() {
-  if (!state.replay) return;
-  clearInterval(state.replay.timer);
-  state.replay.timer = null;
-}
-function step() {
+function leaveReplay() { stopPlaying(); state.replay = null; if (state.profile) showForecast(); else showHome(); }
+function stopPlaying() { if (state.replay) state.replay.playing = false; }
+
+function play() {
   const r = state.replay;
-  if (r.index < r.scenario.blocks.length - 1) r.index += 1;
-  if (r.index === r.scenario.blocks.length - 1) stopPlaying();
+  const count = r.scenario.blocks.length;
+  if (r.pos >= count) r.pos = 0;
+  r.playing = true;
   updateForecast(root, view());
+  let last = performance.now();
+  const tick = now => {
+    if (state.replay !== r || !r.playing) return;
+    const before = blockAt(r);
+    r.pos = advance(r.pos, Math.max(0, now - last), count, PLAY_BLOCK_MS);
+    last = now;
+    if (r.pos >= count) r.playing = false;
+    // Repaint the page only when a new reading starts; the clock and playhead move every frame.
+    if (blockAt(r) !== before || !r.playing) updateForecast(root, view());
+    else moveReplay(root, replayClock(r));
+    if (r.playing) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
+const replayClock = r => ({ scenario: r.scenario, pos: r.pos, tz: r.profile.tz || stateByCode(r.profile.state).tz });
+
+// Hold room for the longest status text, so the page stays put while a storm plays.
+function steadyLayout() {
+  const r = state.replay;
+  if (!r || state.screen !== 'forecast') return;
+  const pos = r.pos;
+  const views = r.scenario.blocks.map((_, i) => { r.pos = i; return replayView(); });
+  r.pos = pos;
+  reserveToday(root, views);
+}
+addEventListener('resize', steadyLayout);
+document.fonts?.addEventListener('loadingdone', steadyLayout);
 
 const handlers = {
-  gear: showProfile,
+  gear: () => showProfile({ edit: true }),
   replay: () => openReplayPicker(openSheet, startReplay),
   how: () => openAbout(openSheet),
   alerts: () => openAlertsDemo(openSheet),
@@ -161,23 +210,25 @@ const handlers = {
     if (!state.replay) loadLive();
   },
   cell: start => openCell(openSheet, view(), start),
-  exit: () => { stopPlaying(); state.replay = null; if (state.profile) showForecast(); else showProfile(); },
-  scrub: i => { stopPlaying(); state.replay.index = i; updateForecast(root, view()); },
+  exit: leaveReplay,
+  scrub: pos => {
+    stopPlaying();
+    state.replay.pos = pos;
+    updateForecast(root, view());
+  },
   play: () => {
-    const r = state.replay;
-    if (r.timer) stopPlaying();
-    else {
-      if (r.index === r.scenario.blocks.length - 1) r.index = 0;
-      r.timer = setInterval(step, PLAY_STEP_MS);
-    }
+    if (!state.replay.playing) { play(); return; }
+    stopPlaying();
     updateForecast(root, view());
   },
   edit: change => {
     if (state.replay) Object.assign(state.replay.profile, change);
     else { state.profile = { ...state.profile, ...change }; saveProfile(state.profile); }
     updateForecast(root, view());
+    if (state.replay) steadyLayout();
   },
 };
 root.addEventListener('click', e => { if (e.target.closest('[data-may]')) startReplay('may-2024'); });
 
-if (state.profile) showForecast(); else showProfile();
+followScroll();
+if (state.profile && location.hash !== HOME) showForecast(); else showHome();

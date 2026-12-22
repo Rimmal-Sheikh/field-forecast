@@ -2,7 +2,8 @@
 import { COPY, LINKS, esc, gName, taskName } from './config.js';
 import { isLiveFresh, kpToG, statusFor } from './decide.js';
 import { fmtClock, fmtTime } from './states.js';
-import { fmtKp, icon, setHTML } from './ui-forecast.js';
+import { fmtKp, setHTML } from './ui-forecast.js';
+import { sun } from './art.js';
 
 const LOG_KEY = 'ff-log';
 const TITLE = 'Is it me or the sun?';
@@ -31,22 +32,22 @@ function html(v) {
   const inline = r.kp == null ? '' : `${r.name} ${fmtKp(r.kp)}${g ? `, ${gName(g)}` : ''}`;
   const yours = 'Check your receiver, correction subscription, base station or cellular link.';
   const text = {
-    sun: [COPY.sunYes, `Space weather is disturbing GPS ${v.mode === 'replay' ? 'at this point in the storm' : 'right now'} (${inline}). This isn't your equipment.`],
+    sun: [COPY.sunYes, `Space weather is disturbing GPS ${v.mode === 'replay' ? 'at this point in the storm' : 'right now'} (${inline}). Your equipment is probably fine.`],
     'not-sun': [COPY.sunNo, g
-      ? `There is some space weather (${inline}), but normally not enough to trouble ${taskName(v.profile.task).toLowerCase()}. ${yours}`
+      ? `There's a little space weather (${inline}), and ${taskName(v.profile.task).toLowerCase()} can normally handle that. ${yours}`
       : `Space weather is quiet (${inline}). ${yours}`],
     unknown: [COPY.sunUnknown, `There is no Kp reading for this moment. ${yours}`],
   }[answer];
+  const mood = { sun: 'park', 'not-sun': 'go', unknown: 'unknown' }[answer];
   const usesRtk = ['rtk', 'unsure'].includes(v.profile.correction);
   const alert = v.alerts?.[0];
   const log = readLog();
   return `
-    <p class="answer ${{ sun: 'park', 'not-sun': 'go', unknown: 'unknown' }[answer]}">${text[0]}</p>
+    <p class="answer verdict sky-${mood}">${sun(mood)}<span>${text[0]}</span></p>
     <p>${esc(text[1])}</p>
     ${answer === 'sun' && usesRtk ? `<p class="note">${esc(COPY.rtkTip)} <a href="${LINKS.dealer}" target="_blank" rel="noopener">Source: Precision Farming Dealer</a></p>` : ''}
-    ${r.kp == null ? '' : `<p class="fine">Kp ${fmtKp(r.kp)} (${gName(g)}) · ${esc(r.when)}</p>`}
-    ${alert ? `<p class="fine">Latest NOAA geomagnetic message: ${esc(alert.headline)} (issued ${fmtClock(alert.time, v.tz)})</p>` : ''}
-    <p class="fine">Kp is a global index. It can't rule out a local problem.</p>
+    ${r.kp == null ? '' : `<p class="fine">${esc(r.when[0].toUpperCase() + r.when.slice(1))}</p>`}
+    ${alert ? `<p class="fine">NOAA, ${fmtClock(alert.time, v.tz)}: ${esc(alert.headline)}</p>` : ''}
     ${v.mode === 'live' ? `<button type="button" class="btn" data-log>Log this GPS problem</button>
       ${log.length ? `<h3>Your log</h3><ul class="log">${log.slice(-5).reverse().map(l => `<li>${fmtClock(l.t, v.tz)}: GPS problem observed${l.kp == null ? '' : `, Kp ${fmtKp(l.kp)}`}</li>`).join('')}</ul>` : ''}` : ''}`;
 }

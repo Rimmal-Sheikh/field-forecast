@@ -14,15 +14,15 @@ export const TIER_TABLE = {
 export const NORTHERN_TIER = { A: 'A', B: 'A', C: 'B' };
 export const NORTHERN_A_CAUTION_KP = 3.66;
 
-export const TIER_NAMES = { A: 'Needs sub-inch accuracy', B: 'Planting and row work', C: 'Tolerant work' };
+export const TIER_NAMES = { A: 'Sub-inch work', B: 'Planting and harvest', C: 'Forgiving work' };
 
 export const TASKS = [
   { id: 'peanut-planting', label: 'Peanut planting', tier: 'A' },
   { id: 'peanut-digging', label: 'Peanut digging', tier: 'A' },
-  { id: 'strip-till', label: 'Strip-till or planting into strips', tier: 'A' },
-  { id: 'cultivating', label: 'Cultivating between rows', tier: 'A' },
-  { id: 'row-planting', label: 'Row-crop planting (corn, soy, cotton…)', short: 'Row-crop planting', tier: 'B' },
-  { id: 'side-dress', label: 'Side-dressing / banded fertilizer', tier: 'B' },
+  { id: 'strip-till', label: 'Strip-till or planting into strips', short: 'Strip-till', tier: 'A' },
+  { id: 'cultivating', label: 'Cultivating between rows', short: 'Cultivating', tier: 'A' },
+  { id: 'row-planting', label: 'Row-crop planting', tier: 'B' },
+  { id: 'side-dress', label: 'Side-dressing / banded fertilizer', short: 'Side-dressing', tier: 'B' },
   { id: 'harvest', label: 'Harvest', tier: 'B' },
   { id: 'broadcast-spray', label: 'Broadcast spraying', tier: 'C' },
   { id: 'spreading', label: 'Spreading', tier: 'C' },
@@ -34,13 +34,28 @@ export const taskName = id => { const t = taskById(id); return t.short || t.labe
 
 export const CORRECTIONS = [
   { id: 'rtk', short: 'RTK', label: 'RTK (about 1 inch)' },
-  { id: 'subscription', short: 'Subscription correction', label: 'Subscription correction, e.g. StarFire SF2/SF3, OmniSTAR (3–5 in)' },
-  { id: 'waas', short: 'WAAS / basic GPS', label: 'Free WAAS / basic GPS (6–8 in pass-to-pass)' },
-  { id: 'unsure', short: 'Correction not sure', label: "I'm not sure" },
+  { id: 'subscription', short: 'a subscription signal', label: 'Subscription correction, e.g. StarFire SF2/SF3, OmniSTAR (3–5 in)' },
+  { id: 'waas', short: 'free WAAS', label: 'Free WAAS / basic GPS (6–8 in pass-to-pass)' },
+  { id: 'unsure', short: 'I\'m-not-sure GPS', label: "I'm not sure" },
 ];
 export const correctionById = id => CORRECTIONS.find(c => c.id === id);
 
 export const CROPS = ['Corn', 'Soybeans', 'Cotton', 'Peanuts', 'Wheat', 'Sorghum', 'Rice', 'Other'];
+
+// Jobs offered per crop. A crop that isn't listed (Other) gets every job.
+const FIELD_WORK = ['harvest', 'broadcast-spray', 'spreading', 'tillage'];
+const ROW_WORK = ['strip-till', 'cultivating', 'row-planting', ...FIELD_WORK];
+const CROP_JOBS = {
+  Corn: [...ROW_WORK, 'side-dress'],
+  Soybeans: [...ROW_WORK, 'drilling'],
+  Cotton: [...ROW_WORK, 'side-dress'],
+  Peanuts: ['peanut-planting', 'peanut-digging', 'strip-till', 'cultivating', ...FIELD_WORK],
+  Wheat: [...FIELD_WORK, 'drilling'],
+  Sorghum: [...ROW_WORK, 'side-dress', 'drilling'],
+  Rice: [...FIELD_WORK, 'drilling'],
+};
+/** Jobs for a crop, in TASKS order. `keep` is a job already saved, so it never vanishes from a list. */
+export const jobsFor = (crop, keep) => TASKS.filter(t => !CROP_JOBS[crop] || CROP_JOBS[crop].includes(t.id) || t.id === keep);
 
 /* ---------- NOAA scale, from https://www.spaceweather.gov/noaa-scales-explanation ---------- */
 export const G_LEVELS = [
@@ -54,11 +69,9 @@ export const gName = g => (g ? `G${g} ${G_LEVELS.find(l => l.g === g).name.toLow
 
 /* ---------- colours (applied as CSS variables at boot) ---------- */
 export const COLORS = {
-  go: '#15803d', 'go-bg': '#dcfce7',
-  caution: '#b45309', 'caution-bg': '#fef3c7',
-  park: '#b91c1c', 'park-bg': '#fee2e2',
-  unknown: '#6b7280', 'unknown-bg': '#f3f4f6',
-  bg: '#fafaf7', text: '#1c1917', border: '#e7e5e4',
+  go: '#6cc63f', caution: '#ffc21f', park: '#d42a1c', unknown: '#c9c4cf',
+  'sky-go': '#8fd6f7', 'sky-caution': '#ffc93c', 'sky-park': '#2f1147', 'sky-unknown': '#dcd8e0',
+  ink: '#2a1430', soil: '#5a2d22', paper: '#ffffff', sun: '#ffd23f',
 };
 
 /* ---------- data and timing ---------- */
@@ -75,13 +88,13 @@ export const FETCH_TIMEOUT_MS = 6000;
 export const LIVE_MAX_AGE_MS = 30 * MIN;      // older "live" readings are not treated as live
 export const ALERT_MAX_AGE_MS = 72 * 60 * MIN;
 export const REFRESH_MS = 5 * MIN;
-export const PLAY_STEP_MS = 1500;
+export const PLAY_BLOCK_MS = 420; // one 3-hour reading during replay
 
 /* ---------- copy ---------- */
 export const STATUS = {
-  go: { word: 'GO', letter: 'G', name: 'Go', headline: 'Space weather is quiet. GPS should hold.' },
-  caution: { word: 'CAUTION', letter: 'C', name: 'Caution', headline: 'Storm possible. Check your accuracy before precision work.' },
-  park: { word: 'PARK', letter: 'P', name: 'Park', headline: 'Strong storm expected. Precision guidance is likely to drift.' },
+  go: { word: 'GO', letter: 'G', name: 'Go', headline: "The sun's behaving. GPS should hold." },
+  caution: { word: 'CAUTION', letter: 'C', name: 'Caution', headline: "The sun's acting up. Check your accuracy first." },
+  park: { word: 'PARK', letter: 'P', name: 'Park', headline: "The sun's throwing a fit. Guidance is likely to drift." },
   unknown: { word: 'NO DATA', letter: '–', name: 'No data', headline: 'No forecast data for this time.' },
 };
 
@@ -102,7 +115,7 @@ const RTK_LINE = 'RTK is the most affected during storms.';
 export const CORRECTION_ADVICE = {
   rtk: RTK_LINE,
   unsure: RTK_LINE,
-  subscription: 'Subscription corrections can also degrade; check pass-to-pass accuracy.',
+  subscription: 'Subscription corrections can degrade too, so check pass-to-pass accuracy.',
   waas: 'Basic WAAS accuracy will be worse than usual.',
 };
 
@@ -110,23 +123,24 @@ export const OTHER_WORK = ['Equipment maintenance', 'Grain hauling', 'Scouting o
 
 export const COPY = {
   waasWarning: 'This task normally needs RTK. Your results may already be imprecise on quiet days.',
-  correctionHelp: "Not sure? Check your display or ask your dealer. We'll assume RTK to be safe.",
-  outlook: 'A planning outlook, not a guarantee. Kp is a global 3-hour index.',
-  replayAlerts: 'During this storm NOAA issued G-storm watches and warnings. See',
-  replayHindsight: 'This replay uses Kp as measured. A forecast made before the storm would have been less certain.',
-  noWindows: 'Clear: no Caution or Park windows in the forecast.',
+  correctionHelp: "Not sure? We'll assume RTK to be safe.",
+  tagline: 'Know before the sun bends your rows.',
+  outlook: 'This is a planning outlook, so check it again before you head to the field.',
+  replayAlerts: 'NOAA issued G-storm watches and warnings. See',
+  replayHindsight: 'These are the measured readings, and a forecast at the time would have been less certain.',
+  noWindows: 'No Caution or Park in sight.',
   tolerantPark: 'Even tolerant work may see large errors. Steer by hand or wait.',
-  strongerThanForecast: 'This storm is stronger than forecast, so it may last longer.',
+  strongerThanForecast: 'It’s running stronger.',
   noForecast: 'No saved forecast yet.',
   sunYes: "It's probably the sun.",
   sunNo: 'Probably not the sun.',
   sunUnknown: "We can't tell right now.",
   rtkTip: 'If guidance is jumping, consider switching off RTK and using your fallback correction, as a John Deere dealer advised during the May 2024 storm. Expect reduced pass-to-pass accuracy.',
-  alertsDemo: 'Demo only — no messages are sent.',
+  alertsDemo: 'This is a demo, so no messages are sent.',
   heuristic: "These thresholds are our team's starting heuristic, anchored to NOAA's official descriptions. They are not a guarantee of GPS accuracy.",
-  northern: "Farms in northern states (AK, ID, ME, MI, MN, MT, NH, ND, SD, VT, WA, WI) sit closer to the usual storm zone, so we shift one step stricter: tolerant work uses the planting row of this table, and planting uses the sub-inch row. Sub-inch work also gets Caution from Kp 4-, before NOAA's storm scale starts. This shift is our heuristic too, not a NOAA rule.",
-  problem: 'Solar storms disturb the ionosphere and throw off the GPS that modern tractors steer by. The May 10–12, 2024 “Gannon” storm hit during corn planting and cost US farmers an estimated $500 million. Tractors stopped mid-field, and a John Deere dealer told customers to switch off RTK and said it was searching for a tool to warn them in advance. NOAA publishes forecasts, but in Kp numbers and G-levels that its own staff call confusing, and nothing tells a farmer “can I plant today, and for how long will I be stuck?”',
-  disclaimer: 'Not affiliated with NOAA, John Deere or any equipment maker.',
+  northern: 'AK, ID, ME, MI, MN, MT, NH, ND, SD, VT, WA and WI sit closer to the storms, so each job moves up one row in this table. Sub-inch work also gets Caution from Kp 4-. That extra step is our own heuristic.',
+  problem: 'Solar storms disturb the ionosphere and throw off the GPS that modern tractors steer by. The May 10–12, 2024 “Gannon” storm hit during corn planting and cost US farmers an estimated $500 million. Tractors stopped mid-field, and a John Deere dealer told customers to switch off RTK and said it was searching for a tool to warn them in advance. NOAA publishes forecasts in Kp numbers and G-levels, which its own staff call confusing. Farmers need to know if they can plant today, and how long they’ll be stuck if they can’t.',
+  disclaimer: 'Field Forecast is independent of NOAA, John Deere and every other equipment maker.',
 };
 
 export const LINKS = {
